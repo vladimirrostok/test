@@ -1,0 +1,22 @@
+{
+  "name": "cyber-findings-explorer",
+  "version": "1.0.0",
+  "description": "OSINT cybercrime findings search web app and MCP (2026-07-28) Streamable HTTP server",
+  "type": "module",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "node --test test"
+  },
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "directories": {
+    "test": "test"
+  },
+  "keywords": [
+    "test-task"
+  ],
+  "author": "Vladimir Rostok",
+  "license": "MIT"
+}
