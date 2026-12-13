@@ -3,9 +3,9 @@
   "version": "1.0.0",
   "description": "OSINT cybercrime findings search web app and MCP (2026-07-28) Streamable HTTP server",
   "type": "module",
-  "main": "src/server.js",
+  "main": "src/server.ts",
   "scripts": {
-    "start": "node src/server.js",
+    "start": "node src/server.ts",
     "test": "node --test test"
   },
   "engines": {
