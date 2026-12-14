@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import type { Server } from "node:http";
 import path from "node:path";
 import { after, before, test } from "node:test";
-import { createApiServer } from "../src/app.ts";
+import { startApiServer } from "../src/app.ts";
 import type { NormalizedFinding } from "../src/types.ts";
 
 const DATA_PATH = path.resolve(import.meta.dirname, "../data/findings.json");
@@ -15,8 +15,7 @@ let server: Server;
 let apiUrl: string;
 
 before(async () => {
-  server = await createApiServer(DATA_PATH);
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  server = await startApiServer(0, "127.0.0.1", DATA_PATH);
 
   const address = server.address();
   if (!address || typeof address === "string") throw new Error("Expected a TCP address");
@@ -44,6 +43,29 @@ test("HTTP API searches findings and returns filters and pagination", async () =
   assert.ok(result.total > 0);
   assert.equal(result.limit, 1);
   assert.equal(result.items[0].entity, "Öökull");
+});
+
+test("HTTP API applies quality and timestamp sort before paginating", async () => {
+  const search = `${apiUrl}/api/findings?quality=duplicate_id&limit=1`;
+  const responses = await Promise.all([
+    fetch(`${search}&sort=oldest`),
+    fetch(`${search}&sort=oldest&offset=1`),
+    fetch(`${search}&sort=newest`),
+  ]);
+  const findings: NormalizedFinding[] = [];
+  for (const response of responses) {
+    assert.equal(response.status, 200);
+    const page = await response.json() as { total: number; items: NormalizedFinding[] };
+    assert.equal(page.total, 4);
+    assert.equal(page.items.length, 1);
+    assert.ok(page.items[0].qualityFlags.includes("duplicate_id"));
+    findings.push(page.items[0]);
+  }
+
+  const [first, second, last] = findings;
+  assert.ok(first.observedAt && second.observedAt && last.observedAt);
+  assert.ok(first.observedAt < second.observedAt);
+  assert.ok(second.observedAt < last.observedAt);
 });
 
 test("HTTP API keeps source ID and UID lookups separate", async () => {
@@ -127,6 +149,10 @@ test("MCP endpoint lists and calls the required tools using the 2026-07-28 proto
 
   const search = await callMcpTool("search_findings", { query: "ookull" });
   assert.ok(search.items.some((finding) => finding.entity === "Öökull"));
+
+  const filteredOnly = await callMcpTool("search_findings", { type: "wallet", caseId: "C-104" });
+  assert.ok(filteredOnly.items.length >= 1);
+  assert.ok(filteredOnly.items.every((f) => f.type === "wallet" && f.caseIds.includes("C-104")));
 
   const finding = await callMcpTool("get_finding", { id: "F-10578" });
   assert.equal(finding.items.length, 2);
@@ -229,6 +255,56 @@ test("MCP enforces origin, protocol headers, and POST-only transport requirement
   const deleteResponse = await fetch(`${apiUrl}/mcp`, { method: "DELETE" });
   assert.equal(deleteResponse.status, 405);
   assert.equal(deleteResponse.headers.get("allow"), "POST");
+});
+
+test("Web UI serves index.html, styles.css, and app.js with CSP headers", async () => {
+  const indexResponse = await fetch(`${apiUrl}/`);
+  assert.equal(indexResponse.status, 200);
+  assert.match(indexResponse.headers.get("content-type") ?? "", /text\/html/);
+  assert.match(indexResponse.headers.get("content-security-policy") ?? "", /default-src 'self'/);
+  const html = await indexResponse.text();
+  assert.match(html, /Cyber Findings Explorer/);
+
+  const indexFile = await fetch(`${apiUrl}/index.html`);
+  assert.equal(indexFile.status, 200);
+  assert.equal(await indexFile.text(), html);
+
+  const manifest = await fetch(`${apiUrl}/package.json`);
+  assert.equal(manifest.status, 404);
+  await manifest.text();
+
+  const cssResponse = await fetch(`${apiUrl}/styles.css`);
+  assert.equal(cssResponse.status, 200);
+  assert.match(cssResponse.headers.get("content-type") ?? "", /text\/css/);
+  await cssResponse.arrayBuffer();
+
+  const jsResponse = await fetch(`${apiUrl}/app.js`);
+  assert.equal(jsResponse.status, 200);
+  assert.match(jsResponse.headers.get("content-type") ?? "", /text\/javascript/);
+  await jsResponse.arrayBuffer();
+
+  const summaryResponse = await fetch(`${apiUrl}/api/summary`);
+  assert.equal(summaryResponse.status, 200);
+  const summary = await summaryResponse.json() as {
+    totalFindings: number;
+    flaggedFindings: number;
+    typeCounts: Record<string, number>;
+  };
+  assert.equal(summary.totalFindings, 1032);
+  assert.equal(summary.flaggedFindings, 11);
+  assert.equal(summary.typeCounts.wallet, 184);
+
+  const flaggedResponse = await fetch(`${apiUrl}/api/findings?quality=any`);
+  assert.equal(flaggedResponse.status, 200);
+  const flagged = await flaggedResponse.json() as { total: number };
+  assert.equal(flagged.total, 11);
+
+  const owlSearch = await fetch(`${apiUrl}/api/findings?q=ookull&limit=1`);
+  const owlData = await owlSearch.json() as { items: NormalizedFinding[] };
+  const relatedResponse = await fetch(`${apiUrl}/api/findings/related/${owlData.items[0].uid}`);
+  assert.equal(relatedResponse.status, 200);
+  const related = await relatedResponse.json() as { items: NormalizedFinding[] };
+  assert.ok(related.items.length >= 1);
 });
 
 function mcpHeaders(method: string, toolName?: string): Record<string, string> {

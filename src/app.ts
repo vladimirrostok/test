@@ -1,141 +1,142 @@
-/** HTTP API for searching and viewing findings. */
+/** Serve the web app, HTTP API, and MCP on one Express server. */
 
-import {
-  createServer,
-  type IncomingMessage,
-  type Server,
-  type ServerResponse,
-} from "node:http";
-import type { DatabaseSync } from "node:sqlite";
+import express, { type ErrorRequestHandler } from "express";
+import type { Server } from "node:http";
 import { fileURLToPath } from "node:url";
 import { loadFindingsDatabase } from "./db.ts";
 import { createFindingsMcpHandler } from "./mcp.ts";
 import {
+  getDatasetSummary,
   getFindingByUid,
   getFindingsById,
+  getRelatedFindingsByEntity,
   listCases,
   searchFindings,
 } from "./queries.ts";
-import type { SearchFindingsOptions } from "./queries.ts";
 
 const DEFAULT_DATA_PATH = fileURLToPath(new URL("../data/findings.json", import.meta.url));
+const PUBLIC_PATH = fileURLToPath(new URL("../public/", import.meta.url));
 
-/** Load the data once and create an HTTP server that uses it for each request. */
-export async function createApiServer(dataPath = DEFAULT_DATA_PATH): Promise<Server> {
+export async function startApiServer(
+  port: number,
+  host: string,
+  dataPath = DEFAULT_DATA_PATH,
+): Promise<Server> {
   const db = await loadFindingsDatabase(dataPath);
-  const mcpHandler = createFindingsMcpHandler(db);
-  const server = createServer((request, response) => {
-    void handleRequest(db, mcpHandler, request, response).catch((error: unknown) => {
-      console.error(error);
-      if (response.headersSent) {
-        response.destroy();
-        return;
-      }
-      sendJson(response, 500, { error: "Internal server error" });
-    });
-  });
+  const mcp = createFindingsMcpHandler(db);
+  const app = express();
+  app.disable("x-powered-by");
+  app.enable("case sensitive routing");
+  app.enable("strict routing");
 
-  server.on("close", () => {
-    void mcpHandler.close();
-    db.close();
-  });
-  return server;
-}
+  // Give the SDK the original request stream so it can enforce the MCP protocol.
+  app.all("/mcp", mcp.handleRequest);
 
-async function handleRequest(
-  db: DatabaseSync,
-  mcpHandler: ReturnType<typeof createFindingsMcpHandler>,
-  request: IncomingMessage,
-  response: ServerResponse,
-): Promise<void> {
-  let url: URL;
-  try {
-    url = new URL(request.url ?? "/", "http://localhost");
-  } catch {
-    sendJson(response, 400, { error: "Invalid request URL" });
-    return;
-  }
-
-  if (url.pathname === "/mcp") {
-    await mcpHandler.handleRequest(request, response);
-    return;
-  }
-
-  if (request.method !== "GET") {
-    sendJson(response, 405, { error: "Method not allowed" }, { Allow: "GET" });
-    return;
-  }
-
-  if (url.pathname === "/api/findings") {
-    const options: SearchFindingsOptions = {
-      query: url.searchParams.get("q") ?? undefined,
-      type: url.searchParams.get("type") ?? undefined,
-      caseId: url.searchParams.get("caseId") ?? undefined,
-      limit: readNumber(url.searchParams.get("limit")),
-      offset: readNumber(url.searchParams.get("offset")),
-    };
-    sendJson(response, 200, searchFindings(db, options));
-    return;
-  }
-
-  if (url.pathname === "/api/cases") {
-    sendJson(response, 200, { items: listCases(db) });
-    return;
-  }
-
-  // Match /api/findings/id/:id or /api/findings/uid/:uid.
-  // The first capture is "id" or "uid"; the second is the identifier.
-  const findingPath = /^\/api\/findings\/(id|uid)\/([^/]+)$/.exec(url.pathname);
-  if (!findingPath) {
-    sendJson(response, 404, { error: "Not found" });
-    return;
-  }
-
-  // Turn URL-encoded characters in the identifier back into normal text.
-  let key: string;
-  try {
-    key = decodeURIComponent(findingPath[2]);
-  } catch {
-    sendJson(response, 400, { error: "Invalid finding identifier" });
-    return;
-  }
-
-  if (findingPath[1] === "uid") {
-    // A UID identifies exactly one normalized finding.
-    const finding = getFindingByUid(db, key);
-    if (!finding) {
-      sendJson(response, 404, { error: "Finding not found" });
+  app.use((request, response, next) => {
+    if (request.method !== "GET") {
+      response.set("Allow", "GET").status(405).json({ error: "Method not allowed" });
       return;
     }
-    sendJson(response, 200, finding);
-    return;
+    next();
+  });
+
+  app.get("/api/findings", (request, response) => {
+    const { q, type, caseId, quality, sort, limit, offset } = request.query;
+    response.json(searchFindings(db, {
+      query: queryValue(q),
+      type: queryValue(type),
+      caseId: queryValue(caseId),
+      quality: queryValue(quality),
+      sort: queryValue(sort) === "oldest" ? "oldest" : "newest",
+      limit: readNumber(queryValue(limit)),
+      offset: readNumber(queryValue(offset)),
+    }));
+  });
+
+  app.get("/api/summary", (_request, response) => {
+    response.json(getDatasetSummary(db));
+  });
+
+  app.get("/api/cases", (_request, response) => {
+    response.json({ items: listCases(db) });
+  });
+
+  app.get("/api/findings/related/:uid", (request, response) => {
+    response.json({ items: getRelatedFindingsByEntity(db, request.params.uid) });
+  });
+
+  app.get("/api/findings/uid/:uid", (request, response) => {
+    const finding = getFindingByUid(db, request.params.uid);
+    if (!finding) {
+      response.status(404).json({ error: "Finding not found" });
+      return;
+    }
+    response.json(finding);
+  });
+
+  // One source ID can match several records.
+  app.get("/api/findings/id/:id", (request, response) => {
+    const items = getFindingsById(db, request.params.id);
+    if (items.length === 0) {
+      response.status(404).json({ error: "Finding not found" });
+      return;
+    }
+    response.json({ items });
+  });
+
+  app.use(express.static(PUBLIC_PATH, {
+    redirect: false,
+    setHeaders(response) {
+      response.setHeader("Content-Security-Policy", "default-src 'self'; base-uri 'none'; frame-ancestors 'none'");
+      response.setHeader("X-Content-Type-Options", "nosniff");
+    },
+  }));
+
+  app.use((_request, response) => {
+    response.status(404).json({ error: "Not found" });
+  });
+  app.use(handleError);
+
+  function closeResources() {
+    void mcp.close().catch(console.error);
+    db.close();
   }
 
-  // Source IDs can repeat, so return every finding with this ID.
-  const findings = getFindingsById(db, key);
-  if (findings.length === 0) {
-    sendJson(response, 404, { error: "Finding not found" });
-    return;
-  }
-  sendJson(response, 200, { items: findings });
+  return new Promise<Server>((resolve, reject) => {
+    const server = app.listen(port, host, (error?: Error) => {
+      if (error) {
+        closeResources();
+        reject(error);
+        return;
+      }
+      server.once("close", closeResources);
+      resolve(server);
+    });
+  });
 }
 
-function readNumber(value: string | null): number | undefined {
-  if (value === null || !value.trim()) return undefined;
+// Keep the first value if a query parameter appears more than once.
+function queryValue(value: unknown): string | undefined {
+  if (Array.isArray(value)) value = value[0];
+  if (typeof value === "string") return value;
+}
+
+function readNumber(value: string | undefined): number | undefined {
+  if (!value?.trim()) return undefined;
   const number = Number(value);
   if (!Number.isFinite(number)) return undefined;
   return number;
 }
 
-function sendJson(
-  response: ServerResponse,
-  status: number,
-  body: unknown,
-  headers: Record<string, string> = {},
-): void {
-  response.writeHead(status, {
-    "Content-Type": "application/json; charset=utf-8",
-    ...headers,
-  });
-  response.end(JSON.stringify(body));
-}
+const handleError: ErrorRequestHandler = (error: unknown, _request, response, next) => {
+  if (response.headersSent) {
+    next(error);
+    return;
+  }
+  if (error instanceof URIError) {
+    response.status(400).json({ error: "Invalid finding identifier" });
+    return;
+  }
+  console.error(error);
+  response.status(500).json({ error: "Internal server error" });
+};
