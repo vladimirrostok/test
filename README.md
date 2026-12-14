@@ -158,8 +158,7 @@ The dashboard opens with the full dataset, filters, and a detail panel. Click an
 
 [![Findings dashboard with filters, results, and detail panel](docs/screenshots/dashboard.jpg)](docs/screenshots/dashboard.jpg)
 
-<details>
-<summary>Inferred type, blocked source, cases, and FTS5 search</summary>
+### Inferred type, blocked source, cases, and FTS5 search
 
 **Inferred type.** The source labels `zephyr.nimbus@salt-flat.test` as `url`. The app keeps that category and displays **Inferred: email** beside it.
 
@@ -176,8 +175,6 @@ The dashboard opens with the full dataset, filters, and a detail panel. Click an
 **FTS5 search.** Try `sifre fail`. The app turns the two terms into prefix matches, and the tokenizer ignores accents. Both terms match in “Šifreeritud fail leiti serverist,” and the browser highlights the matching text in the original note.
 
 [![Search for sifre fail highlighting Šifre and fail in Estonian notes](docs/screenshots/fts-search.jpg)](docs/screenshots/fts-search.jpg)
-
-</details>
 
 ## Verification and limits
 
