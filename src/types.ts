@@ -1,14 +1,17 @@
 import { z } from "zod";
 
-export type ArtifactType =
-  | "ip"
-  | "domain"
-  | "email"
-  | "handle"
-  | "alias"
-  | "wallet"
-  | "url"
-  | "other";
+export const ArtifactTypeSchema = z.enum([
+  "ip",
+  "domain",
+  "email",
+  "handle",
+  "alias",
+  "wallet",
+  "url",
+  "other",
+]);
+
+export type ArtifactType = z.infer<typeof ArtifactTypeSchema>;
 
 export const SourceTypeSchema = z.enum([
   "ip",
@@ -44,25 +47,25 @@ export const RawFindingSchema = z.object({
 
 export type RawFinding = z.input<typeof RawFindingSchema>;
 
-export interface NormalizedFinding {
-  // Generated UUID that uniquely identifies this normalized record.
-  uid: string;
-  // The source ID; multiple records may share it, so we use UUID above to dinstiguish them.
-  id: string;
-  // Cleaned, unique case IDs used to associate this record with cases.
-  caseIds: string[];
-  // The observed value after trimming; it may be any text, including an address or alias.
-  entity: string;
-  // The source's category after trimming and cleaning data and applying known type aliases.
-  type: ArtifactType;
-  // A confident correction when entity format conflicts with type; otherwise null.
-  inferredType: ArtifactType | null;
-  // A validated HTTP(S) source URL, or null when empty, invalid, or unsafe.
-  sourceUrl: string | null;
-  // Valid observation time in UTC ISO format, or null when invalid or missing.
-  observedAt: string | null;
-  // Source notes, with missing notes represented as an empty string.
-  notes: string;
-  // Normalization or data-quality issues detected for this record.
-  qualityFlags: string[];
-}
+export const NormalizedFindingSchema = z.object({
+  uid: z.string().uuid().describe("Generated UUID that uniquely identifies this record."),
+  id: z.string().min(1).describe("Source ID; multiple records may share it."),
+  caseIds: z.array(z.string().describe("Case identifier."))
+    .describe("Linked case IDs; empty when no case is assigned."),
+  entity: z.string().min(1).describe("Observed value, such as a domain, address, or handle."),
+  type: ArtifactTypeSchema.describe("Normalized category of the finding."),
+  inferredType: ArtifactTypeSchema.nullable().describe(
+    "Inferred category when it differs from the source type; otherwise null.",
+  ),
+  sourceUrl: z.string().nullable().describe(
+    "Validated HTTP(S) source link, or null when unavailable.",
+  ),
+  observedAt: z.string().nullable().describe(
+    "Observation time in UTC ISO format, or null when invalid or missing.",
+  ),
+  notes: z.string().describe("Source notes, with missing notes represented as an empty string."),
+  qualityFlags: z.array(z.string().describe("A detected source-data quality issue."))
+    .describe("Detected source-data quality issues."),
+}).describe("A normalized finding from the source dataset.");
+
+export type NormalizedFinding = z.infer<typeof NormalizedFindingSchema>;
