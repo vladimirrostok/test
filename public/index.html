@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Cyber Findings Explorer — OSINT Search</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="topbar-inner">
+        <div>
+          <h1>Cyber Findings Explorer</h1>
+          <p class="subtitle">OSINT findings search (Estonian &amp; English)</p>
+        </div>
+        <div class="stats-bar" id="stats-bar" aria-live="polite">Loading dataset…</div>
+      </div>
+    </header>
+
+    <main class="container">
+      <nav class="tabs" aria-label="Views">
+        <button type="button" id="tab-findings" class="tab active" aria-pressed="true">Findings</button>
+        <button type="button" id="tab-cases" class="tab" aria-pressed="false">Cases</button>
+      </nav>
+
+      <div id="findings-view">
+      <section class="controls" aria-label="Search and filters">
+        <form id="search-form" class="search-row">
+          <label class="sr-only" for="q-input">Search findings</label>
+          <input
+            id="q-input"
+            name="q"
+            type="search"
+            placeholder="Search entity or notes (e.g. ookull, õngitsus, beaconing, 198.51)…"
+            autocomplete="off"
+          />
+          <button type="submit" class="btn-primary">Search</button>
+          <button type="button" id="clear-btn" class="btn-secondary">Reset</button>
+        </form>
+
+        <div class="filter-row">
+          <div class="type-pills" id="type-pills" role="group" aria-label="Filter by type"></div>
+          <div class="select-group">
+            <label for="case-select">Case</label>
+            <select id="case-select">
+              <option value="">All cases</option>
+            </select>
+
+            <label for="quality-select">Quality</label>
+            <select id="quality-select">
+              <option value="">All records</option>
+              <option value="any">Flagged anomalies only</option>
+              <option value="duplicate_id">Duplicate ID</option>
+              <option value="type_entity_mismatch">Type mismatch</option>
+              <option value="invalid_source_url">Invalid/unsafe source URL</option>
+              <option value="duplicate_case_id">Duplicate case ID</option>
+              <option value="invalid_timestamp">Invalid timestamp</option>
+            </select>
+
+            <label for="sort-select">Sort</label>
+            <select id="sort-select">
+              <option value="newest">Newest first</option>
+              <option value="oldest">Oldest first</option>
+            </select>
+          </div>
+        </div>
+      </section>
+
+      <section class="workspace">
+        <div class="results-pane">
+          <div class="results-header">
+            <span id="results-count">Loading…</span>
+            <div class="pagination">
+              <button type="button" id="prev-btn" class="btn-small" disabled>Prev</button>
+              <span id="page-info"></span>
+              <button type="button" id="next-btn" class="btn-small" disabled>Next</button>
+            </div>
+          </div>
+          <ul id="results-list" class="results-list" aria-label="Search results"></ul>
+        </div>
+
+        <aside class="detail-pane" id="detail-pane" aria-label="Finding details">
+          <div class="detail-empty">Select a finding to view its details and source link.</div>
+        </aside>
+      </section>
+      </div>
+
+      <section id="cases-view" class="cases-view" aria-label="Cases" hidden>
+        <p class="subtitle">Select a case to view its findings.</p>
+        <ul id="cases-list" class="cases-list"></ul>
+      </section>
+    </main>
+
+    <script type="module" src="/app.js"></script>
+  </body>
+</html>
