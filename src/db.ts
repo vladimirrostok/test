@@ -2,7 +2,7 @@
 
 import { readFile } from "node:fs/promises";
 import { DatabaseSync } from "node:sqlite";
-import { normalizeFindings } from "./normalize-findings.ts";
+import { normalizeFindings } from "./normalize.ts";
 import type { NormalizedFinding } from "./types.ts";
 
 const SCHEMA_SQL = `

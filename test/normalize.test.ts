@@ -4,6 +4,7 @@ import {
   inferEntityType,
   normalizeCaseIds,
   normalizeFinding,
+  normalizeFindings,
   normalizeObservedAt,
   sanitizeSourceUrl,
 } from '../src/normalize.ts';
@@ -229,4 +230,27 @@ test('fields reject values with the wrong type', () => {
   for (const invalidRecord of invalidRecords) {
     assert.throws(() => normalizeFinding(invalidRecord));
   }
+});
+
+test('duplicate source IDs are flagged while records keep unique UIDs', () => {
+  const base = {
+    caseId: 'C-1',
+    entity: '198.51.100.1',
+    type: 'ip',
+    sourceUrl: 'https://example.test/report',
+    observedAt: '2026-10-02T12:00:00Z',
+    notes: 'Observed in a report.',
+  };
+  const findings = normalizeFindings([
+    { ...base, id: 'F-1' },
+    { ...base, id: 'F-1', entity: '198.51.100.2' },
+  ]);
+
+  assert.deepEqual(findings.map((finding) => finding.id), ['F-1', 'F-1']);
+  assert.notEqual(findings[0].uid, findings[1].uid);
+  assert.ok(findings.every((finding) => finding.qualityFlags.includes('duplicate_id')));
+});
+
+test('a collection must be an array', () => {
+  assert.throws(() => normalizeFindings(null), TypeError);
 });

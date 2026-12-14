@@ -95,7 +95,7 @@ export function normalizeCaseIds(raw: unknown): {
   return { caseIds, flags };
 }
 
-/** Normalize one finding. Collection-level duplicate linking lives separately. */
+/** Normalize one finding in isolation. */
 export function normalizeFinding(rawValue: unknown): NormalizedFinding {
   const raw = (rawValue ?? {}) as RawFinding;
   const parsed = RawFindingSchema.parse(raw);
@@ -129,4 +129,34 @@ export function normalizeFinding(rawValue: unknown): NormalizedFinding {
     notes,
     qualityFlags,
   };
+}
+
+/**
+ * Normalize a full findings collection and flag repeated source IDs.
+ *
+ * Duplicate source IDs (e.g. F-10578, F-10401) can only be detected across the
+ * entire list, not within a single record.
+ */
+export function normalizeFindings(rawFindings: unknown): NormalizedFinding[] {
+  if (!Array.isArray(rawFindings)) {
+    throw new TypeError("Expected findings to be an array");
+  }
+
+  // Normalize each record individually first (assigning a unique `uid` to every row).
+  const findings = rawFindings.map(normalizeFinding);
+
+  // Count how many times each source `id` appears across the dataset.
+  const idCounts = new Map<string, number>();
+  for (const finding of findings) {
+    idCounts.set(finding.id, (idCounts.get(finding.id) ?? 0) + 1);
+  }
+
+  // Flag every record whose source `id` collides while preserving its unique `uid`.
+  for (const finding of findings) {
+    if ((idCounts.get(finding.id) ?? 0) > 1) {
+      finding.qualityFlags.unshift("duplicate_id");
+    }
+  }
+
+  return findings;
 }

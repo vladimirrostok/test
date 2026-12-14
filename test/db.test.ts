@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import path from "node:path";
 import { test } from "node:test";
 import { createFindingsDatabase, loadFindingsDatabase } from "../src/db.ts";
-import { normalizeFindings } from "../src/normalize-findings.ts";
+import { normalizeFindings } from "../src/normalize.ts";
 
 const DATA_PATH = path.resolve(import.meta.dirname, "../data/findings.json");
 
