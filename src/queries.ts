@@ -6,6 +6,8 @@ import type { ArtifactType, NormalizedFinding } from "./types.ts";
 export interface SearchFindingsFilters {
   type?: string;
   caseId?: string;
+  quality?: string;
+  sort?: "newest" | "oldest";
   limit?: number;
   offset?: number;
 }
@@ -48,12 +50,17 @@ const SELECT_FINDING_COLUMNS = `
   f.quality_flags
 `;
 
-/** A null type or case ID means that filter was not requested. */
+/** A null filter value means that filter was not requested. */
 const FILTER_WHERE = `
   (:type IS NULL OR f.type = :type)
   AND (:caseId IS NULL OR EXISTS (
     SELECT 1 FROM finding_cases fc WHERE fc.uid = f.uid AND fc.case_id = :caseId
   ))
+  AND (
+    :quality IS NULL
+    OR (:quality = 'any' AND json_array_length(f.quality_flags) > 0)
+    OR EXISTS (SELECT 1 FROM json_each(f.quality_flags) WHERE value = :quality)
+  )
 `;
 
 /** Turn input words into literal FTS5 prefix terms joined with AND. */
@@ -119,6 +126,7 @@ function getFilterParameters(filters: SearchFindingsFilters) {
   return {
     type: filters.type?.trim().toLowerCase() || null,
     caseId: filters.caseId?.trim().toUpperCase() || null,
+    quality: filters.quality?.trim() || null,
   };
 }
 
@@ -126,22 +134,23 @@ function getFilterParameters(filters: SearchFindingsFilters) {
 function readFindings(
   db: DatabaseSync,
   fromAndWhere: string,
-  parameters: { type: string | null; caseId: string | null; ftsQuery?: string },
+  parameters: { type: string | null; caseId: string | null; quality: string | null; ftsQuery?: string },
   filters: SearchFindingsFilters,
 ): SearchFindingsResult {
   const limit = clamp(filters.limit, 50, 1, 200);
   const offset = clamp(filters.offset, 0, 0, 100_000);
+  const orderDirection = filters.sort === "oldest" ? "ASC" : "DESC";
 
   // Count all matches before pagination so even an empty page has the right total.
   const count = db
     .prepare(`SELECT COUNT(*) AS total ${fromAndWhere}`)
     .get(parameters) as { total: number };
-  // Return recent observations first; rowid keeps ties in a stable order.
+  // Return observations in requested order; rowid keeps ties stable.
   const rows = db
     .prepare(`
       SELECT ${SELECT_FINDING_COLUMNS}
       ${fromAndWhere}
-      ORDER BY f.observed_at DESC, f.rowid ASC
+      ORDER BY f.observed_at ${orderDirection}, f.rowid ASC
       LIMIT :limit OFFSET :offset
     `)
     .all({ ...parameters, limit, offset }) as unknown as FindingRow[];
@@ -202,6 +211,46 @@ export function listCases(db: DatabaseSync): Array<{ caseId: string; findingCoun
       ORDER BY case_id ASC
     `)
     .all() as unknown as Array<{ caseId: string; findingCount: number }>;
+}
+
+/** Summarize total findings, flagged anomaly count, and per-type counts for the UI header and filter pills. */
+export function getDatasetSummary(db: DatabaseSync): {
+  totalFindings: number;
+  flaggedFindings: number;
+  typeCounts: Record<string, number>;
+} {
+  const totalRow = db.prepare("SELECT COUNT(*) AS count FROM findings").get() as { count: number };
+  const flaggedRow = db
+    .prepare("SELECT COUNT(*) AS count FROM findings WHERE json_array_length(quality_flags) > 0")
+    .get() as { count: number };
+  const typeRows = db
+    .prepare("SELECT type, COUNT(*) AS count FROM findings GROUP BY type ORDER BY type ASC")
+    .all() as Array<{ type: string; count: number }>;
+
+  return {
+    totalFindings: totalRow.count,
+    flaggedFindings: flaggedRow.count,
+    typeCounts: Object.fromEntries(typeRows.map((row) => [row.type, row.count])),
+  };
+}
+
+/** Return other sightings sharing the same entity string (case-insensitive). */
+export function getRelatedFindingsByEntity(db: DatabaseSync, uid: string): NormalizedFinding[] {
+  const key = uid.trim();
+  if (!key) return [];
+
+  const rows = db
+    .prepare(`
+      SELECT ${SELECT_FINDING_COLUMNS}
+      FROM findings f
+      WHERE lower(f.entity) = (SELECT lower(entity) FROM findings WHERE uid = :uid)
+        AND f.uid != :uid
+      ORDER BY f.observed_at DESC, f.rowid ASC
+      LIMIT 12
+    `)
+    .all({ uid: key }) as unknown as FindingRow[];
+
+  return rows.map(mapFindingRow);
 }
 
 /** Convert SQLite column names and JSON text back into a finding. */

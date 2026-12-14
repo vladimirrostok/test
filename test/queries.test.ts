@@ -4,8 +4,10 @@ import { test } from "node:test";
 import { loadFindingsDatabase } from "../src/db.ts";
 import {
   buildFtsQuery,
+  getDatasetSummary,
   getFindingByUid,
   getFindingsById,
+  getRelatedFindingsByEntity,
   listCases,
   searchFindings,
 } from "../src/queries.ts";
@@ -104,6 +106,75 @@ test("listCases returns all 40 cases with finding counts", async () => {
   }
 });
 
+test("searchFindings filters by quality flag", async () => {
+  const db = await loadFindingsDatabase(DATA_PATH);
+  try {
+    // The dataset has 11 flagged findings: 4 duplicate IDs, 4 type mismatches, 3 invalid URLs.
+    assert.equal(searchFindings(db, { quality: "any" }).total, 11);
+    assert.equal(searchFindings(db, { quality: "duplicate_id" }).total, 4);
+    assert.equal(searchFindings(db, { quality: "type_entity_mismatch" }).total, 4);
+    assert.equal(searchFindings(db, { quality: "invalid_source_url" }).total, 3);
+    assert.equal(searchFindings(db, { quality: "no_such_flag" }).total, 0);
+
+    const flagged = searchFindings(db, { quality: "duplicate_id" });
+    assert.ok(flagged.items.every((item) => item.qualityFlags.includes("duplicate_id")));
+
+    // Quality combines with a text query.
+    const combined = searchFindings(db, { query: "sable-nimbus", quality: "duplicate_id" });
+    assert.ok(combined.total >= 1);
+  } finally {
+    db.close();
+  }
+});
+
+test("searchFindings sorts by observation time", async () => {
+  const db = await loadFindingsDatabase(DATA_PATH);
+  try {
+    const newest = searchFindings(db, { sort: "newest", limit: 50 }).items;
+    const oldest = searchFindings(db, { sort: "oldest", limit: 50 }).items;
+    const times = (items: typeof newest) => items.map((item) => item.observedAt ?? "");
+
+    // ISO timestamps sort correctly as plain strings.
+    assert.deepEqual(times(newest), [...times(newest)].sort().reverse());
+    assert.deepEqual(times(oldest), [...times(oldest)].sort());
+    assert.ok(times(newest)[0] >= times(oldest)[0]);
+  } finally {
+    db.close();
+  }
+});
+
+test("getDatasetSummary counts findings, flagged records, and types", async () => {
+  const db = await loadFindingsDatabase(DATA_PATH);
+  try {
+    const summary = getDatasetSummary(db);
+    assert.equal(summary.totalFindings, 1032);
+    assert.equal(summary.flaggedFindings, 11);
+    assert.equal(summary.typeCounts.wallet, 184);
+    // Type counts add up to the total.
+    const typeTotal = Object.values(summary.typeCounts).reduce((sum, count) => sum + count, 0);
+    assert.equal(typeTotal, 1032);
+  } finally {
+    db.close();
+  }
+});
+
+test("getRelatedFindingsByEntity returns other sightings of the same entity", async () => {
+  const db = await loadFindingsDatabase(DATA_PATH);
+  try {
+    const owl = searchFindings(db, { query: "ookull", limit: 1 }).items[0];
+    const related = getRelatedFindingsByEntity(db, owl.uid);
+
+    assert.ok(related.length >= 1 && related.length <= 12);
+    assert.ok(related.every((item) => item.uid !== owl.uid));
+    assert.ok(related.every((item) => item.entity.toLowerCase() === owl.entity.toLowerCase()));
+
+    assert.deepEqual(getRelatedFindingsByEntity(db, "NOT-A-UID"), []);
+    assert.deepEqual(getRelatedFindingsByEntity(db, "  "), []);
+  } finally {
+    db.close();
+  }
+});
+
 test("prepared statements safely handle SQL and FTS5 injection payloads", async () => {
   const db = await loadFindingsDatabase(DATA_PATH);
   try {
@@ -113,6 +184,7 @@ test("prepared statements safely handle SQL and FTS5 injection payloads", async 
     assert.deepEqual(getFindingsById(db, sqlPayload), []);
     assert.equal(searchFindings(db, { type: sqlPayload }).total, 0);
     assert.equal(searchFindings(db, { caseId: sqlPayload }).total, 0);
+    assert.equal(searchFindings(db, { quality: sqlPayload }).total, 0);
     assert.equal(searchFindings(db, { query: sqlPayload }).total, 0);
     assert.equal(searchFindings(db, { query: 'NEAR(a b) OR NOT * "unterminated' }).total, 0);
 
