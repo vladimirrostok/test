@@ -91,6 +91,8 @@ The startup import validates and normalizes the JSON before writing findings, ca
 
 I started by exploring the raw JSON in an [interactive data audit](docs/findings_data_audit.html). It shows normalized examples by artifact type, timestamp and timezone variations, missing notes, entities that recur across findings and cases, and security payloads in the source data. It pairs those problems with proposed fixes, which helped me decide what to normalize, what to preserve, and where a simpler rule would work for this dataset.
 
+The audit is a snapshot of the exploratory analysis. It counts a wider range of observations, such as missing notes and repeated sightings, than the app's quality flags. The two sets of anomaly counts therefore differ.
+
 I turned those decisions into [domain types and validation rules](src/types.ts), which gave the database, HTTP API, and MCP tools a shared data contract. I designed the model and tables first, then built the queries and interfaces around them. With less than a day for the exercise, I spent most of my time on the model, normalization, and search. I used AI to generate both the audit page and the web dashboard.
 
 The app reads the JSON at startup and imports normalized findings, case links, and search index entries in a single SQLite transaction. SQLite gives the app a normalized store and full text search without a separate database service. The app builds the database in memory at startup for a simple, repeatable demo. The loader also accepts a filesystem path for a new SQLite database. Reimporting data into a running instance would need a separate refresh path.

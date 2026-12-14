@@ -424,13 +424,18 @@ async function selectFinding(uid) {
       const sameId = await fetchJson(`/api/findings/id/${encodeURIComponent(item.id)}`);
       siblings = sameId.items.filter((other) => other.uid !== item.uid);
     }
-    renderDetail(item, siblings, relatedRes.items ?? []);
+    if (state.selectedUid === uid) renderDetail(item, siblings, relatedRes.items ?? []);
   } catch (err) {
-    els.detailPane.replaceChildren(el("div", "notice-box danger", `Failed to load finding: ${err.message}`));
+    if (state.selectedUid === uid) {
+      els.detailPane.replaceChildren(el("div", "notice-box danger", `Failed to load finding: ${err.message}`));
+    }
   }
 }
 
+let latestSearch = 0;
+
 async function runSearch() {
+  const search = ++latestSearch;
   renderTypePills();
   const qs = new URLSearchParams();
   if (state.q) qs.set("q", state.q);
@@ -442,8 +447,18 @@ async function runSearch() {
   qs.set("offset", String(state.offset));
 
   const data = await fetchJson(`/api/findings?${qs.toString()}`);
+  // A slow response from an earlier search must not replace the current results.
+  if (search !== latestSearch) return;
   renderResultsList(data);
-  if (data.items.length > 0 && !data.items.some((i) => i.uid === state.selectedUid)) {
+  if (data.items.length === 0) {
+    state.selectedUid = null;
+    if (window.location.hash.startsWith("#finding=")) {
+      window.history.replaceState(window.history.state, "", window.location.pathname + window.location.search);
+    }
+    els.detailPane.replaceChildren(el("div", "detail-empty", "No finding to display."));
+    return;
+  }
+  if (!data.items.some((i) => i.uid === state.selectedUid)) {
     await selectFinding(data.items[0].uid);
   }
 }
