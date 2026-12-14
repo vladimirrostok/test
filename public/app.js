@@ -109,6 +109,10 @@ function el(tag, className, text) {
   return node;
 }
 
+function inferredTypeBadge(type) {
+  return el("span", "badge badge-inferred", `Inferred: ${type}`);
+}
+
 function formatDate(iso) {
   return iso ? iso.replace("T", " ").replace(".000Z", " UTC").replace("Z", " UTC") : "Unknown time";
 }
@@ -250,6 +254,7 @@ function renderResultsList(data) {
 
     const meta = el("div", "item-meta");
     meta.appendChild(el("span", "badge badge-type", item.type));
+    if (item.inferredType) meta.appendChild(inferredTypeBadge(item.inferredType));
     meta.appendChild(el("span", "badge", item.id));
     meta.appendChild(el("span", "badge", item.caseIds.join(", ") || "UNASSIGNED"));
     if (item.qualityFlags.length > 0) {
@@ -288,8 +293,8 @@ function renderDetail(item, siblings = [], related = []) {
   const header = el("div", "detail-header");
   const badgeRow = el("div", "item-meta");
   badgeRow.appendChild(el("span", "badge badge-type", item.type));
+  if (item.inferredType) badgeRow.appendChild(inferredTypeBadge(item.inferredType));
   badgeRow.appendChild(el("span", "badge", item.id));
-  if (item.inferredType) badgeRow.appendChild(el("span", "badge badge-warn", `inferred: ${item.inferredType}`));
   header.appendChild(badgeRow);
 
   const entityEl = el("div", "detail-entity");
@@ -330,11 +335,7 @@ function renderDetail(item, siblings = [], related = []) {
   }
   addDetailRow(grid, "Case", caseWrap);
 
-  addDetailRow(
-    grid,
-    "Type",
-    item.inferredType ? `${item.type} (inferred: ${item.inferredType})` : item.type,
-  );
+  addDetailRow(grid, "Type", item.type);
   addDetailRow(grid, "Observed at", formatDate(item.observedAt));
 
   const srcWrap = el("div");

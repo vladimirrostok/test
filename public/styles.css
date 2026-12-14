@@ -172,6 +172,12 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
 }
 .badge-type { color: var(--accent); border-color: rgba(37, 99, 235, 0.35); }
 .badge-warn { background: var(--warn-bg); border-color: var(--warn-border); color: var(--warn-text); }
+.badge-inferred {
+  background: var(--warn-bg);
+  border-color: var(--warn-border);
+  color: var(--warn-text);
+  font-weight: 700;
+}
 .badge-danger { background: var(--danger-bg); border-color: var(--danger-border); color: var(--danger-text); }
 
 .item-notes { margin: 6px 0 0; color: #334155; font-size: 13px; word-break: break-word; }
