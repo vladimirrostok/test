@@ -9,6 +9,7 @@ import {
 import type { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { loadFindingsDatabase } from "./db.ts";
+import { createFindingsMcpHandler } from "./mcp.ts";
 import {
   getFindingByUid,
   getFindingsById,
@@ -22,34 +23,46 @@ const DEFAULT_DATA_PATH = fileURLToPath(new URL("../data/findings.json", import.
 /** Load the data once and create an HTTP server that uses it for each request. */
 export async function createApiServer(dataPath = DEFAULT_DATA_PATH): Promise<Server> {
   const db = await loadFindingsDatabase(dataPath);
+  const mcpHandler = createFindingsMcpHandler(db);
   const server = createServer((request, response) => {
-    try {
-      handleRequest(db, request, response);
-    } catch (error) {
+    void handleRequest(db, mcpHandler, request, response).catch((error: unknown) => {
       console.error(error);
+      if (response.headersSent) {
+        response.destroy();
+        return;
+      }
       sendJson(response, 500, { error: "Internal server error" });
-    }
+    });
   });
 
-  server.on("close", () => db.close());
+  server.on("close", () => {
+    void mcpHandler.close();
+    db.close();
+  });
   return server;
 }
 
-function handleRequest(
+async function handleRequest(
   db: DatabaseSync,
+  mcpHandler: ReturnType<typeof createFindingsMcpHandler>,
   request: IncomingMessage,
   response: ServerResponse,
-): void {
-  if (request.method !== "GET") {
-    sendJson(response, 405, { error: "Method not allowed" }, { Allow: "GET" });
-    return;
-  }
-
+): Promise<void> {
   let url: URL;
   try {
     url = new URL(request.url ?? "/", "http://localhost");
   } catch {
     sendJson(response, 400, { error: "Invalid request URL" });
+    return;
+  }
+
+  if (url.pathname === "/mcp") {
+    await mcpHandler.handleRequest(request, response);
+    return;
+  }
+
+  if (request.method !== "GET") {
+    sendJson(response, 405, { error: "Method not allowed" }, { Allow: "GET" });
     return;
   }
 

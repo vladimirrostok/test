@@ -6,6 +6,11 @@ import { createApiServer } from "../src/app.ts";
 import type { NormalizedFinding } from "../src/types.ts";
 
 const DATA_PATH = path.resolve(import.meta.dirname, "../data/findings.json");
+const MCP_META = {
+  "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+  "io.modelcontextprotocol/clientInfo": { name: "findings-api-test", version: "1.0.0" },
+  "io.modelcontextprotocol/clientCapabilities": {},
+};
 let server: Server;
 let apiUrl: string;
 
@@ -74,3 +79,203 @@ test("HTTP API lists cases and returns clear errors for unsupported requests", a
   assert.equal(methodResponse.status, 405);
   assert.equal(methodResponse.headers.get("allow"), "GET");
 });
+
+test("MCP endpoint lists and calls the required tools using the 2026-07-28 protocol", async () => {
+  const listResponse = await fetch(`${apiUrl}/mcp`, {
+    method: "POST",
+    headers: mcpHeaders("tools/list"),
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/list",
+      params: { _meta: MCP_META },
+    }),
+  });
+  const listResult = await listResponse.json() as {
+    result: {
+      tools: Array<{
+        name: string;
+        title?: string;
+        description?: string;
+        annotations?: {
+          readOnlyHint?: boolean;
+          destructiveHint?: boolean;
+        };
+        inputSchema?: JsonSchema;
+        outputSchema?: JsonSchema;
+      }>;
+    };
+  };
+
+  assert.equal(listResponse.status, 200);
+  assert.equal(listResponse.headers.get("mcp-session-id"), null);
+  assert.deepEqual(
+    listResult.result.tools.map((tool) => tool.name),
+    ["search_findings", "get_finding", "list_cases"],
+  );
+
+  for (const tool of listResult.result.tools) {
+    assert.ok(tool.title?.trim(), `${tool.name} should have a title`);
+    assert.ok(tool.description?.trim(), `${tool.name} should have a description`);
+    assert.equal(tool.annotations?.readOnlyHint, true, `${tool.name} should be marked read-only`);
+    assert.equal(tool.annotations?.destructiveHint, false, `${tool.name} should be marked non-destructive`);
+    assert.ok(tool.inputSchema?.description, `${tool.name} should describe its input schema`);
+    assert.ok(schemaFieldsHaveDescriptions(tool.inputSchema), `${tool.name} input fields should be described`);
+    assert.ok(tool.outputSchema?.description, `${tool.name} should describe its output schema`);
+    assert.ok(schemaFieldsHaveDescriptions(tool.outputSchema), `${tool.name} output fields should be described`);
+  }
+
+  const search = await callMcpTool("search_findings", { query: "ookull" });
+  assert.ok(search.items.some((finding) => finding.entity === "Öökull"));
+
+  const finding = await callMcpTool("get_finding", { id: "F-10578" });
+  assert.equal(finding.items.length, 2);
+
+  const cases = await callMcpTool("list_cases", {});
+  assert.equal(cases.items.length, 40);
+});
+
+test("MCP enforces origin, protocol headers, and POST-only transport requirements", async () => {
+  const originResponse = await fetch(`${apiUrl}/mcp`, {
+    method: "POST",
+    headers: { ...mcpHeaders("tools/list"), Origin: "https://untrusted.example" },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/list",
+      params: { _meta: MCP_META },
+    }),
+  });
+  assert.equal(originResponse.status, 403);
+
+  const versionResponse = await fetch(`${apiUrl}/mcp`, {
+    method: "POST",
+    headers: { ...mcpHeaders("tools/list"), "MCP-Protocol-Version": "2025-11-25" },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/list",
+      params: { _meta: MCP_META },
+    }),
+  });
+  assert.equal(versionResponse.status, 400);
+  const versionError = await versionResponse.json() as { error?: { code?: number } };
+  assert.equal(versionError.error?.code, -32020);
+
+  const mismatchedMethodResponse = await fetch(`${apiUrl}/mcp`, {
+    method: "POST",
+    headers: mcpHeaders("tools/list"),
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: { name: "search_findings", arguments: { query: "test" }, _meta: MCP_META },
+    }),
+  });
+  assert.equal(mismatchedMethodResponse.status, 400);
+  const methodError = await mismatchedMethodResponse.json() as { error?: { code?: number } };
+  assert.equal(methodError.error?.code, -32020);
+
+  const missingVersionHeaders = mcpHeaders("tools/list");
+  delete missingVersionHeaders["MCP-Protocol-Version"];
+  const missingVersionResponse = await fetch(`${apiUrl}/mcp`, {
+    method: "POST",
+    headers: missingVersionHeaders,
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/list",
+      params: { _meta: MCP_META },
+    }),
+  });
+  assert.equal(missingVersionResponse.status, 400);
+  const missingVersionError = await missingVersionResponse.json() as { error?: { code?: number } };
+  assert.equal(missingVersionError.error?.code, -32020);
+
+  const missingNameResponse = await fetch(`${apiUrl}/mcp`, {
+    method: "POST",
+    headers: mcpHeaders("tools/call"),
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: { name: "list_cases", arguments: {}, _meta: MCP_META },
+    }),
+  });
+  assert.equal(missingNameResponse.status, 400);
+  const nameError = await missingNameResponse.json() as { error?: { code?: number } };
+  assert.equal(nameError.error?.code, -32020);
+
+  const mismatchedNameResponse = await fetch(`${apiUrl}/mcp`, {
+    method: "POST",
+    headers: mcpHeaders("tools/call", "search_findings"),
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: { name: "list_cases", arguments: {}, _meta: MCP_META },
+    }),
+  });
+  assert.equal(mismatchedNameResponse.status, 400);
+  const mismatchedNameError = await mismatchedNameResponse.json() as { error?: { code?: number } };
+  assert.equal(mismatchedNameError.error?.code, -32020);
+
+  const getResponse = await fetch(`${apiUrl}/mcp`, {
+    headers: { Accept: "application/json, text/event-stream" },
+  });
+  assert.equal(getResponse.status, 405);
+  assert.equal(getResponse.headers.get("allow"), "POST");
+
+  const deleteResponse = await fetch(`${apiUrl}/mcp`, { method: "DELETE" });
+  assert.equal(deleteResponse.status, 405);
+  assert.equal(deleteResponse.headers.get("allow"), "POST");
+});
+
+function mcpHeaders(method: string, toolName?: string): Record<string, string> {
+  return {
+    "Content-Type": "application/json",
+    Accept: "application/json, text/event-stream",
+    "MCP-Protocol-Version": "2026-07-28",
+    "Mcp-Method": method,
+    ...(toolName ? { "Mcp-Name": toolName } : {}),
+  };
+}
+
+interface JsonSchema {
+  description?: string;
+  type?: string;
+  properties?: Record<string, JsonSchema>;
+  items?: JsonSchema;
+}
+
+function schemaFieldsHaveDescriptions(schema: JsonSchema): boolean {
+  for (const [name, field] of Object.entries(schema.properties ?? {})) {
+    if (!name || !field.description?.trim() || !schemaFieldsHaveDescriptions(field)) return false;
+  }
+  return !schema.items || (
+    Boolean(schema.items.description?.trim()) && schemaFieldsHaveDescriptions(schema.items)
+  );
+}
+
+async function callMcpTool(name: string, arguments_: Record<string, unknown>) {
+  const response = await fetch(`${apiUrl}/mcp`, {
+    method: "POST",
+    headers: mcpHeaders("tools/call", name),
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 2,
+      method: "tools/call",
+      params: { name, arguments: arguments_, _meta: MCP_META },
+    }),
+  });
+  const result = await response.json() as {
+    result: {
+      content: Array<{ text: string }>;
+      structuredContent?: { items: Array<NormalizedFinding> };
+    };
+  };
+
+  assert.equal(response.status, 200);
+  assert.ok(result.result.structuredContent);
+  return JSON.parse(result.result.content[0].text) as { items: Array<NormalizedFinding> };
+}
